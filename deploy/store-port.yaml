@@ -1,0 +1,6 @@
+# Publish the local store on this host's loopback only, so the prod-code CLI on this
+# machine can reach it (FACTORY_STORE_URL in the control plane's .env).
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5433:5432"

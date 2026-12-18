@@ -1,0 +1,99 @@
+{
+  "deploy_version": 1,
+  "name": "deploy",
+  "target": "compose",
+  "plugin_version": "0.46.0",
+  "image": "ghcr.io/swilsonmfc/prod-code-worker:0.46.0",
+  "profiles": [
+    "postgres",
+    "lra",
+    "web"
+  ],
+  "render": {
+    "control_url": "https://github.com/swilsonmfc/aero-vector-factory.git",
+    "control_ref": "main",
+    "namespace": "prod-code",
+    "local_store": true,
+    "base": null,
+    "web": true,
+    "agents": true,
+    "tracker_user": "factory",
+    "web_port": 8781
+  },
+  "needs": [
+    {
+      "names": [
+        "PROD_CODE_FACTORY_STORE_URL"
+      ],
+      "why": "the Postgres store: a direct connection or a session pooler (a transaction pooler drops LISTEN)"
+    },
+    {
+      "names": [
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_API_KEY"
+      ],
+      "why": "the Claude login every stage runs on (`claude setup-token` makes the first)"
+    },
+    {
+      "names": [
+        "GH_TOKEN"
+      ],
+      "why": "the code host: clone, push, PRs and merges"
+    },
+    {
+      "names": [
+        "PROD_CODE_FACTORY_STORE_AGENT_PASSWORD"
+      ],
+      "why": "the store login migrate makes for agents (prod_code_agent: reads everything, writes only agent state); random hex"
+    },
+    {
+      "names": [
+        "PROD_CODE_AGENT_STORE_URL"
+      ],
+      "why": "the agent worker's store URL: the store as prod_code_agent, with that password"
+    },
+    {
+      "names": [
+        "PROD_CODE_AGENT_GH_TOKEN"
+      ],
+      "why": "the agent worker's clone: a GitHub token with Contents read only, on the control repo and the repos agents watch"
+    },
+    {
+      "names": [
+        "PROD_CODE_POSTGRES_PASSWORD"
+      ],
+      "why": "the local store's password: random hex, never a word (gh #516)"
+    }
+  ],
+  "compose_file": "compose.yaml",
+  "compose_project": "prod-code-deploy",
+  "overrides": [
+    "store-port.yaml"
+  ],
+  "env_files": [
+    "factory.env",
+    "factory.local.env"
+  ],
+  "declared": [
+    "PROD_CODE_FACTORY_STORE_URL",
+    "PROD_CODE_FACTORY_STORE_AGENT_PASSWORD",
+    "PROD_CODE_AGENT_STORE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "GH_TOKEN",
+    "PROD_CODE_AGENT_GH_TOKEN",
+    "GITLAB_TOKEN",
+    "AZURE_DEVOPS_EXT_PAT",
+    "LINEAR_API_KEY",
+    "JIRA_API_TOKEN",
+    "YOUTRACK_TOKEN",
+    "GITHUB_APP_PRIVATE_KEY",
+    "LINEAR_APP_CLIENT_ID",
+    "LINEAR_APP_CLIENT_SECRET"
+  ],
+  "secrets": {
+    "version": 1,
+    "source": "dir",
+    "path": "~/.prod-code/secrets/deploy"
+  }
+}
