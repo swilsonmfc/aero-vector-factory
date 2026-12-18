@@ -275,3 +275,9 @@ rot_hitl_rotting_days: 7
 factory_store: postgres
 
 person.swilsonmfc.identities: tracker:swilsonmfc
+
+pool_enabled: true
+
+factory_control_id: aero-vector-factory-c01af3bb
+
+person.factory.identities: tracker:factory
