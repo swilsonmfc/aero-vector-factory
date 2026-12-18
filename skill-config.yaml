@@ -1,0 +1,277 @@
+# skill-config.yaml — per-project tunables for prod-code.
+#
+# Every key here is optional. Delete a key to fall back on the built-in default
+# from core/conventions.py:DEFAULTS. Do not hand-parse this file — always go
+# through core.conventions.load_config(cwd).
+#
+# DEFAULTS is the source of truth: a test asserts every key here exists there, so
+# this file can't drift into advertising dials that do nothing. Values may also be
+# overridden by the UPPER_SNAKE form in ./.env, or a shell export (which wins).
+
+# Branch naming for the build pipeline: <branch_prefix>/<ticket>.
+branch_prefix: run
+
+# ── Backends ──────────────────────────────────────────────────────────────────
+# Which systems of record prod-code dispatches to. prod-code speaks its own
+# language (roles like `in_review`, `hitl_pr_open`) and maps to the backend at call
+# time — it never keeps a synced copy of backend state. `/prod-code:setup` runs the
+# matching setup-<backend> stage for each. Per-backend config is namespaced below
+# (e.g. the Linear tracker's role→state mapping is the `linear_state_*` family).
+tracker_backend: store
+# Where a ticket's role lives on Linear / YouTrack. `status` (default): the role IS
+# the native status, one per role (the linear_state_* / youtrack_state_* families).
+# `label`: the role is a `prod-code-<role>` label or tag and the status only a
+# best-effort courtesy — for a shared board you can't add statuses to. Ignored on
+# disk / GitHub / Jira / Azure DevOps, which always keep the role off the status.
+state_authority: status
+# Whose board it is (dec-075). `native` (default): a board you control — prod-code
+# writes its role, ICA and checklist on the ticket. `guest`: a board you share — the
+# role, ICA and checklist live in the factory store (needs factory_store: sqlite |
+# postgres) and prod-code writes only comments and links to the board. A ticket enters
+# when it matches the backend's scope query and is assigned to a prod-code user.
+tracker_mode: native
+# guest_create: store                # guest: a split/ingested ticket is store-only (store) or a titled board issue (bare)
+# guest_store_prefix: STORE          # guest: the key prefix of store-only tickets (STORE-1, STORE-2, …)
+# jira_scope_jql: ""                 # guest intake scope, a JQL clause, e.g. 'component = Payments'
+# linear_scope_filter: ""            # a Linear IssueFilter (JSON), e.g. '{"labels": {"name": {"eq": "ai"}}}'
+# youtrack_scope_query: ""           # a YouTrack search, e.g. 'Subsystem: Payments'
+# github_scope_query: ""             # REST list filters, e.g. 'labels=ai&milestone=3'
+# ado_scope_query: ""                # a WIQL clause, e.g. "[System.AreaPath] UNDER 'Web\\Payments'"
+
+# Code plane (dec-025): who executes the build contract of task-build Phases 2–4
+# (review → build → commit). The control plane (readiness, pull, publish + the security
+# gate, review, eval, PR, governance) is always Claude Code; only the build is pluggable.
+#   claude-code — Claude builds inline, model-driven (default; unchanged). No CLI needed.
+#   codex-cli   — delegate to an external OpenAI Codex CLI (`codex exec`); opt-in, needs a
+#                 Codex license + the codex_* knobs below.
+#   codex-cloud — reserved seam, unimplemented.
+code_plane: claude-code
+codex_bin: codex                   # the Codex CLI on PATH (only when code_plane: codex-cli)
+codex_model: ""                    # "" = the Codex CLI's own default model
+codex_exec_args: ""                # extra flags forwarded verbatim to `codex exec`
+codex_timeout: 1800                # hard wall-clock cap (seconds) on one delegated build
+
+# Disk tracker (used only when tracker_backend: disk) — a zero-dependency ticket
+# store for a project with no Linear. One markdown-with-frontmatter file per ticket,
+# TRACKED in the repo (the durable, checkout-readable system of record).
+disk_store_dir: .prod-code/tickets  # where ticket files live (committed, not ignored)
+disk_ticket_prefix: TASK            # id namespace: TASK-1, TASK-2, …
+
+# Store tracker (used only when tracker_backend: store) — tickets kept in the factory
+# store, for a team with no tracker app; works in a hosted factory, where disk doesn't.
+# Needs factory_store: sqlite (one machine) or postgres (hosted, several machines).
+store_ticket_prefix: AVF
+
+# GitHub Issues tracker (used only when tracker_backend: github) — the weakest
+# tracker: prod-code roles are encoded as labels (prod-code:<role>) and a workset is
+# a label. Talks to GitHub via the `gh` CLI (already required for the pr- stage), so
+# there is no separate token; set the target repo with /setup-github.
+# github_repo: "owner/repo"          # the repo the tracker targets (required)
+# github_label_prefix: "prod-code:"  # namespace for the role labels
+
+# ── Linear ────────────────────────────────────────────────────────────────────
+# Team the gc-* / idea-promote / task-* skills operate on (key like "ENG", or a
+# UUID). Set by /setup-linear; LINEAR_TEAM_ID in the shell overrides it.
+# linear_team_id: "ENG"
+
+# Workflow-state names the pipeline drives issues through, one per role. Skills
+# resolve these from config and never hardcode a literal, so renaming one here
+# remaps the role onto your board end-to-end. /setup-linear validates them against
+# the team and creates or maps what's missing — `Changes Requested`, `Blocked` and
+# the four HITL park states are NOT Linear defaults.
+linear_state_backlog: Backlog
+linear_state_todo: Todo
+linear_state_in_progress: In Progress
+linear_state_in_review: In Review
+linear_state_changes_requested: Changes Requested
+linear_state_blocked: Blocked
+linear_state_done: Done
+
+# HITL park states (dec-012). A review gate resolving to `human` parks the ticket
+# in its gate's state — "a human owes an action here" — and the pipeline moves on
+# until someone picks it up. Named 1:1 with the gate/skill.
+linear_state_hitl_qa_acceptance: HITL Acceptance
+linear_state_hitl_qa_review: HITL QA Review
+linear_state_hitl_pr_open: HITL PR Open
+linear_state_hitl_pr_merge: HITL PR Merge
+
+# ── Review gates (dec-010 / dec-011 / dec-012) ────────────────────────────────
+# Each downstream review stage is a gate with a MODE:
+#   agent       — the agent decides, no human
+#   human       — HITL: park in the gate's hitl_<skill> state, pipeline moves on
+#   human/agent — the hitl-classifier decides per story from hitl_rules_file
+#                 + the story + the diff, fail-safe toward human
+# Gate keys are named 1:1 with their owning skill. Lint and unit tests are NOT
+# gates — they run fix-and-continue inside the build loop. Pick each for THIS
+# project; the defaults below are only a starting point. Run `/governance-policy` to see
+# every gate's default vs current mode and change one with validation, instead of
+# hand-editing here.
+gate_qa_acceptance: human/agent    # eval the acceptance checklist (qa-acceptance)
+gate_qa_review: human/agent        # pre-PR code review (qa-review)
+gate_pr_open: human/agent          # open the PR (pr-open)
+gate_pr_merge: human/agent         # merge the PR (pr-merge); merges only when CI is green
+# An agent verdict at PR open or merge stands only for a change under this many changed
+# lines (additions plus deletions); a bigger change, or one whose size the code host
+# can't report, goes to a person. 0 turns the limit off. Set both PR gates to `human`
+# to have a person open and merge every PR.
+gate_agent_max_lines: 200
+
+# Prose HITL rules the classifier reads for `human/agent` gates (path relative to
+# this repo root). One rule per paragraph, e.g. "A database schema or migration
+# change requires HITL." Edit that file to tune HITL policy.
+hitl_rules_file: hitl_rules.md
+
+# ── Publish (dec-013) ─────────────────────────────────────────────────────────
+# task-build ends by pushing the branch and opening a DRAFT PR attached to the
+# Linear issue, so work stops being bound to one machine's disk the moment code
+# exists — an HITL park is pickable-up from any clone. pr-open then PROMOTES the
+# draft rather than creating a PR. Publish is a STEP, not a gate.
+base_branch: main                  # PRs open against this; reviews diff against it
+# git_remote: origin               # the remote to fetch/push; unset = origin, else the clone's only remote
+publish_draft_pr: true             # false => push the branch, skip the draft PR
+# Where work/<TICKET>/ (the plan-of-record) lives:
+#   repo          — under the code repo, committed with the code (default; dec-007)
+#   control-plane — under the control dir, NOT committed to the code branch; for a
+#                   code repo whose remote must not receive work/ (a client-facing
+#                   remote). Publish verifies it on disk here and still runs secreview.
+workfolder_root: repo
+
+# The git host the change is opened / promoted / merged on (dec-027). `github` shells
+# to `gh`; `gitlab` shells to `glab` and speaks merge requests; `azure_devops` shells to
+# `az` (azure-devops extension) and speaks Azure Repos pull requests. Reuses the CLI's own
+# login (no token). Independent of tracker_backend — track on Linear, merge on GitLab.
+code_host: github
+# gitlab_host: "gitlab.example.com"  # self-managed instance (blank => gitlab.com)
+# gitlab_project: "group/project"    # override when glab can't infer it from the remote
+# ado_organization: "MyOrg"          # Azure DevOps org name or https://dev.azure.com/<org>
+# ado_project: "My Project"          # } any left blank are read from the checkout's
+# ado_repository: "my-repo"          # } dev.azure.com remote
+# Azure Boards tracker (tracker_backend: azure_devops, dec-077) — shares the org/project
+# above (set them here even if the code host reads them from the remote).
+# ado_work_item_type: Task           # the type new tickets are created as
+# ado_ticket_prefix: AB              # ids show as AB-12; a portfolio repo's area → its team
+# ado_area_path: ""                  # narrow the tracker to one area (blank = the project)
+# ado_state_done: Closed             # ado_state_<role>: the State moved to as a courtesy
+
+# ── Workset (dec-008 / dec-009) ───────────────────────────────────────────────
+# Which native Linear primitive backs a workset:
+#   project — scope-complete, indeterminate-duration, concurrent (default); maps
+#             1:1 onto the initiative record workset-wrap writes
+#   cycle   — a time-boxed sprint; opt into cadence. `active`/`next` refs need this
+#   label   — many-to-many and concurrent, but has no lifecycle
+workset_backend: project
+
+# How the workset-run driver executes a wave:
+#   advisory — print the plan, the human drives (default)
+#   serial   — loop members in-session, one at a time
+#   worktree — fan out one worktree-isolated agent per wave member
+# (`remote` was retired: start the workset in the factory instead.)
+workset_run_mode: advisory
+worktree_count: 0                  # cap on concurrent agents in a wave; 0 = wave width
+workset_run_on_failure: stop       # `stop` (finish the wave, start no more) | `continue`
+workset_run_merge_wait: 3600       # secs to wait in-run for a human to merge a held member's parent; 0 = pause at once (gh #167)
+workset_run_merge_poll: 60         # secs between merge checks during that wait
+
+# Default workset build topology (dec-041):
+#   per_ticket    — each member on its own branch, one PR per ticket (default)
+#   single_branch — a cohesive workset builds like one dev session: commit-per-ticket
+#                   onto the shared branch, one `integration/<slug> → main` PR at wrap.
+# A workset overrides this via `workset-assemble --single-branch`.
+workset_run_topology: per_ticket
+
+# ── Worker pool (Level 3, dec-062) ────────────────────────────────────────────
+# factory-worker sessions PULL the next eligible item (a standalone Ready ticket or a
+# member of a STARTED workset), claim it on the ticket, work it to a stop, release it.
+# Off by default: with pool_enabled false nothing below has any effect and Levels 1–2
+# run exactly as before. Uncomment a key to change it; the values shown are the defaults.
+#
+# NOTE: turning the pool on STARTS every project-backed workset whose Linear project
+# status is already `workset_release_status` (default "In Progress") — workers start
+# pulling its members, and workset-run refuses it. Move worksets you still drive by
+# hand to `workset_unrelease_status` first.
+# pool_enabled: false
+# standalone_pull: assigned          # `assigned` (my tickets only) | `open` (mine, then unassigned — assigned to me on claim)
+# workset_release_status: In Progress  # project status that means "started in the factory" (cycle/label worksets use workset.<id>.released)
+# workset_unrelease_status: Planned  # project status a workset that isn't started sits in
+# workset_release_cycle: off  # `active`: the team's active cycle is started while active (gh #196)
+# worker_overlap: prefer             # file overlap with claimed work: `prefer` (rank penalty) | `block` (ineligible) | `ignore`
+# worker_lease: 20m                  # how long a worker's claim lives without a renewal (tracker server time)
+# attended_lease: 60m                # the same, for a claim taken by an attended skill (task-ship, task-build, …)
+# worker_renew_every: 5m             # throttle on the renew hook — renew at most this often
+# worker_phase_max: 2h               # a single pipeline phase running longer than this bounces the worker
+# worker_stage_idle_max: 30m        # factory mode: stop a job's stage whose transcript hasn't changed this long (0 = off)
+# worker_idle_wait: 10m              # how long an idle worker waits for new work before exiting
+# worker_poll_every: 60s             # how often an idle worker re-checks the pool
+# worker_host_check_every: 5m        # at most this often per ticket, ask the code host about an in-review/parked ticket (merged / CI / review)
+# rework_max: 2                      # qa-fail → rebuild loops inside one claim before the ticket goes blocked
+# rework_max_total: 5                # kickbacks across episodes (agent or person) since the last reset before blocked
+# merge_wait_max: 8                  # CI-pending merge retries before blocked ("CI never resolved")
+# worker_fail_max: 2                 # phase failures since the last reset before blocked
+# worker_max_items: 0                # items one worker session takes before stopping; 0 = unlimited
+# worker_max_cost: 0                 # USD a worker session may spend before stopping; 0 = unlimited
+# tracker_user: ""                   # the disk backend's "me" (other backends ask the tracker)
+# factory_store: tracker             # where leases live (dec-071): tracker (markers on the ticket) | sqlite (one machine)
+# factory_store_url: ""              # sqlite: a path or sqlite:///<path>; empty = <control>/.sdlc/factory.db
+# factory_store_exclusive: false     # true = the only store for its teams; claims leave no marker on the ticket
+# factory_secrets: ""               # hosted: this repo's own secrets for its jobs, by name (A, B); in a portfolio, on each repos.yaml record (dec-083)
+# factory_store_backups: ""          # postgres: `confirmed` = you back the store up yourself (clears doctor's warning)
+#   (a doctor warning you've decided to live with, e.g. a trial store on a Docker volume:
+#    `doctor_accept.<probe>.<cause>: <why>`, the key the warning names, shows it as accepted with
+#    the reason; it covers that warning only, never another from the same probe, never a failure)
+# factory_max_workers: 3             # prod-code-factory run: jobs at once (--workers overrides)
+# factory_tick_every: 60s            # prod-code-factory run: how often it reaps, applies answers and launches
+# factory_budget_daily_usd: 0        # stop launching once today's jobs cost this; 0 = no cap
+# factory_launcher: local            # how a job starts: local (docker / remote are gear 2)
+
+# ── Model routing (dec-008) ───────────────────────────────────────────────────
+# Off by default: each sub-agent inherits the session model. When on, the driver
+# routes each member from its groomed signal. A `model:<tier>` label on an issue
+# overrides everything.
+model_routing: false
+model_default: sonnet              # tier for normal members
+model_complex: opus                # tier for hard members
+model_complex_estimate: 5          # estimate (points) at/above which a member is complex; 0 disables
+model_complex_labels: complex,hard # label names that force complex
+model_escalate_on_failure: true    # retry a failed member once on model_complex
+
+# ── Build ─────────────────────────────────────────────────────────────────────
+# Lint command run fix-and-continue inside the build loop (`prod-code-test --lint`).
+# Empty = the repo's declared linter (Makefile lint/check, package.json scripts.lint, ruff).
+lint_command: ""
+# Test command `prod-code-test` runs in the ticket's repo. Empty = the repo's declared
+# runner (Makefile test, package.json scripts.test, pytest, go test, cargo test).
+test_command: ""
+# A look at the running app before the commit (`prod-code-app shot`). Empty
+# app_run_command = no look. The test login is read from .env by the NAMES below.
+app_run_command: ""                # e.g. "npm run dev"
+app_url: http://localhost:3000
+app_login_path: ""                 # e.g. /login; empty = no sign-in
+app_login_user_env: APP_TEST_USER
+app_login_password_env: APP_TEST_PASSWORD
+
+# ── Rot report thresholds (dec-042) ───────────────────────────────────────────
+# prod-code-rot grades active work fresh → aging → rotting by time since its last
+# forward signal. Per-lane "days idle → aging / rotting" pairs: a groomed Ready
+# ticket tolerates far more idle than an in-progress one (which should show a commit
+# ~daily); HITL is the most tolerant (an intentional pause). Blocked never rots, so it
+# has no key. A read-only lens — no gate, no schema, emits no lineage event.
+rot_ready_aging_days: 5
+rot_ready_rotting_days: 10
+rot_in_progress_aging_days: 2
+rot_in_progress_rotting_days: 4
+rot_in_review_aging_days: 2
+rot_in_review_rotting_days: 4
+rot_hitl_aging_days: 3
+rot_hitl_rotting_days: 7
+
+# ── Code indexing ─────────────────────────────────────────────────────────────
+# Source globs indexed by core.build_index for code retrieval, relative to this
+# project's root. Leave commented to disable code indexing entirely.
+#
+# index_globs:
+#   - "src/**/*.py"
+#   - "lib/**/*.ts"
+
+factory_store: postgres
+
+person.swilsonmfc.identities: tracker:swilsonmfc

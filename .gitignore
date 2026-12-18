@@ -1,0 +1,9 @@
+# prod-code
+.env
+knowledge/**/index/store.db
+.sdlc/
+work/*/draft.md
+/repos/
+knowledge/index/store.db
+
+.DS_Store

@@ -1,0 +1,9 @@
+# repos.yaml — the portfolio's repo registry (tracked, shared).
+# One block per repo. Local clones are derived as repos/<name> (gitignored).
+# `team` is the tracker team key that prefixes the repo's issue identifiers.
+- name: aero-vector
+  remote: https://github.com/swilsonmfc/aero-vector.git
+  team: AV
+  base_branch: main
+  code_host: github
+  github_repo: swilsonmfc/aero-vector

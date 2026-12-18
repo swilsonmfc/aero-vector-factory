@@ -1,0 +1,24 @@
+id: idiom-yaml-artifact
+title: "YAML-backed artifact with generated markdown view"
+context: |
+  A planning pipeline stage produces structured data that humans need to review
+  but the pipeline needs to manipulate programmatically.
+problem: |
+  How do you store structured data so both machines and humans can work with it
+  without introducing drift or double-authoring?
+solution: |
+  Define a YAMLArtifact base class with yaml_path, md_path, and a schema. Provide
+  load(), update(delta), validate() (returns Finding objects), and render_md()
+  methods. Each stage subclasses it once — the YAML is authoritative, the
+  markdown is a one-way projection with a "do not edit" header comment.
+  Skills invoke the subclass via a CLI wrapper (python3 skills/<name>/<file>.py
+  action plan-dir) that markdown SKILL.md files can call.
+example_refs:
+  - "core/yaml_artifact.py"
+  - "skills/task-reqs/reqs_artifact.py"
+trade_offs: |
+  Forces a PyYAML dependency. Skills that don't use YAML still need to understand
+  the pattern for consistency. Markdown consumers must regenerate after every
+  YAML change — caching the rendered file means you can't mutate YAML behind
+  the skill's back.
+tags: ["yaml", "markdown", "artifact", "pipeline"]
