@@ -84,7 +84,7 @@
 name: prod-code-factory
 
 x-image: &image
-  image: ${PROD_CODE_WORKER_IMAGE:-ghcr.io/swilsonmfc/prod-code-worker:0.46.0}
+  image: ${PROD_CODE_WORKER_IMAGE:-ghcr.io/swilsonmfc/prod-code-worker:0.49.0}
 
 # What every prod-code container shares: non-root (the image's user), no capabilities, and
 # init so `docker stop`'s SIGTERM reaches the process.
@@ -196,6 +196,7 @@ services:
       start_period: 3m
     volumes:
       - agent:/agent                 # where the gh-agent's socket appears (a volume, not a host path)
+      - tools:/opt/mise              # repos' declared tools (dec-105), shared by the replicas
     depends_on:
       <<: *agents
       migrate: {condition: service_completed_successfully}
@@ -351,6 +352,7 @@ services:
 
 volumes:
   agent: {}
+  tools: {}
   agent-read: {}
   pgdata: {}
 

@@ -1,0 +1,377 @@
+# The hosted factory (dec-078, dec-079 rule 1): the definition every other target maps from
+# (deploy/k8s/ for Kubernetes, guides/hosted-ecs.html for ECS).
+#
+#   gateway   one: the factory's only reader of the board. It ingests, publishes the queue
+#             snapshot and applies the inbox, and launches no jobs.
+#   worker    N long-running pull loops. Each clones the control repo into an empty /work,
+#             claims the next item from the store and runs it as its own child process.
+#             It exits after factory_worker_jobs jobs, past factory_worker_rss_mb, or when
+#             the control branch moves, and Docker restarts it on a fresh clone.
+#   migrate   a one-shot that brings the store's schema current before anything else
+#             starts. Workers and the gateway never migrate on their own.
+#
+# Services meet only in Postgres. None holds a docker socket, a host mount or a capability.
+# Policy (gates, hitl_rules.md, tracker states) comes from the control repo at
+# PROD_CODE_CONTROL_REF, a protected branch. Where it runs is the variables below.
+# Credentials are secret files under /run/secrets, never environment.
+#
+# /setup-factory renders a deployment directory from a control repo's config: a copy of
+# this file, factory.env, factory.local.env for your overrides, and deploy.json naming the
+# secrets and where their values live (dec-081). Run it with
+# `prod-code-factory compose --dir <dir> up -d`, which sets each secret in compose's own
+# environment, so any shell can run it. By hand, without that wrapper:
+#
+# On a laptop, with the local store (profile `postgres`). The control repo needs
+# `factory_control_id` committed (`prod-code-store migrate` on a checkout writes one):
+#
+#   export PROD_CODE_CONTROL_URL=https://github.com/<owner>/<control>.git
+#   openssl rand -hex 16    # once; paste the literal below. Never put $(openssl …) in a
+#                           # file you source: each source mints a new password and the
+#                           # store, created with the first, stops letting anyone in (gh #533)
+#   export PROD_CODE_POSTGRES_PASSWORD=<that value>
+#   export PROD_CODE_FACTORY_STORE_URL=postgresql://postgres:<that value>@postgres:5432/postgres
+#   export CLAUDE_CODE_OAUTH_TOKEN=… GH_TOKEN=… LINEAR_API_KEY=…
+#   docker compose -f docker/compose.yaml --profile postgres up -d
+#   docker compose -f docker/compose.yaml logs -f gateway worker
+#
+# Against a managed database, drop the profile and point PROD_CODE_FACTORY_STORE_URL at it
+# (a direct connection or session pooler: a transaction pooler drops LISTEN). More workers:
+# `--scale worker=5`. An upgrade: pull the new image, `up migrate`, then `up -d`.
+#
+# The image is the one each release publishes (dec-079 rule 2), pinned to this plugin's
+# version: ghcr.io/swilsonmfc/prod-code-worker:<version>, or :<version>-az for a repo on
+# Azure Repos. To run a local build instead:
+#
+#   docker build -f docker/worker/Dockerfile -t prod-code-worker:dev .
+#   export PROD_CODE_WORKER_IMAGE=prod-code-worker:dev
+#
+# With a GitHub App as the factory's GitHub identity (plan §F3), a gh-agent holds the App's
+# key and mints tokens when git or gh asks. Neither the gateway nor any worker sees the key.
+# Compose runs on one host, so one agent serves every replica through the `agent` volume.
+# Kubernetes and ECS put one beside each worker instead.
+#
+#   export GH_TOKEN= PROD_CODE_GH_TOKEN_SOCKET=/agent/gh.sock
+#   export PROD_CODE_GITHUB_APP_ID=… PROD_CODE_GITHUB_APP_INSTALLATION_ID=… GITHUB_APP_PRIVATE_KEY="$(cat app.pem)"
+#   docker compose -f docker/compose.yaml --profile github-app up -d
+#
+# With a Linear app as the factory's Linear identity (plan §F4; `linear_identity: app` in
+# the control repo's config), a linear-agent keeps a 30-day token live on the same volume.
+# Set PROD_CODE_LAUNCHED_BY_KEY to the people-directory key of the person the factory works
+# for (PROD_CODE_LAUNCHED_BY to their name, for display), and leave LINEAR_API_KEY empty:
+#
+#   export LINEAR_API_KEY= PROD_CODE_LINEAR_APP_CACHE=/agent/linear-app-token.json
+#   export PROD_CODE_LAUNCHED_BY_KEY=pat PROD_CODE_LAUNCHED_BY="Pat Lee"
+#   export LINEAR_APP_CLIENT_ID=… LINEAR_APP_CLIENT_SECRET=…
+#   docker compose -f docker/compose.yaml --profile linear-app up -d
+#
+# With the web app (profile `web`, dec-084), on http://127.0.0.1:8780 of this host only
+# (PROD_CODE_WEB_PORT, or `render --web-port`, moves it). It uses the factory's tracker and
+# code-host credentials (dec-099); give it the people-directory key of whoever answers:
+#
+#   export PROD_CODE_WEB_PERSON=pat
+#   docker compose -f docker/compose.yaml --profile web up -d
+#
+# With long-running agents (profile `lra`, dec-102): an agent-worker runs their wakes, and
+# the story workers never do. Give it a read-only code-host token for its clone, and its own
+# store login: migrate makes the prod_code_agent role from the password, which reads every
+# table and writes only agent state, and the agent-worker's URL names it:
+#
+#   export PROD_CODE_AGENT_GH_TOKEN=…      # contents:read
+#   export PROD_CODE_FACTORY_STORE_AGENT_PASSWORD=…
+#   export PROD_CODE_AGENT_STORE_URL=postgresql://prod_code_agent:<that password>@postgres:5432/postgres
+#   docker compose -f docker/compose.yaml --profile lra up -d
+
+name: prod-code-factory
+
+x-image: &image
+  image: ${PROD_CODE_WORKER_IMAGE:-ghcr.io/swilsonmfc/prod-code-worker:0.48.0}
+
+# What every prod-code container shares: non-root (the image's user), no capabilities, and
+# init so `docker stop`'s SIGTERM reaches the process.
+x-hardened: &hardened
+  <<: *image
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+# Where it runs (dec-079 rule 4, layer 2). Every PROD_CODE_<KEY> overrides that config key
+# from the control repo, so these belong to the deployment, not to team policy.
+x-where: &where
+  PROD_CODE_CONTROL_URL: ${PROD_CODE_CONTROL_URL:?the control repo's https URL}
+  PROD_CODE_CONTROL_REF: ${PROD_CODE_CONTROL_REF:-main}   # a protected branch: policy is read from it
+  PROD_CODE_FACTORY_STORE: postgres
+  PROD_CODE_FACTORY_TICK_EVERY: ${PROD_CODE_FACTORY_TICK_EVERY:-60s}
+  PROD_CODE_FACTORY_POLICY_EVERY: ${PROD_CODE_FACTORY_POLICY_EVERY:-5m}
+  PROD_CODE_GH_TOKEN_SOCKET: ${PROD_CODE_GH_TOKEN_SOCKET:-}    # the gh-agent's socket, if any
+  PROD_CODE_LINEAR_APP_CACHE: ${PROD_CODE_LINEAR_APP_CACHE:-}   # the linear-agent's token file, if any
+  # Who the jobs are launched by, on each job and its lineage (plan §F6). Unset: the person
+  # the tracker key belongs to. Set it when that key is an app's: the key (a people-directory
+  # key, which budgets and spend join on) and the name (shown).
+  PROD_CODE_LAUNCHED_BY_KEY: ${PROD_CODE_LAUNCHED_BY_KEY:-}
+  PROD_CODE_LAUNCHED_BY: ${PROD_CODE_LAUNCHED_BY:-}
+  # tracker_backend: store only (gh #839): the people-directory key the factory's ticket
+  # writes are recorded as. `render --tracker-user` sets it.
+  PROD_CODE_TRACKER_USER: ${PROD_CODE_TRACKER_USER:-}
+  # The web app is deployed (dec-086): the gateway keeps its ticket cache, and doctor in any
+  # container counts it as how a store tracker's parks reach people. `render --web` sets it.
+  PROD_CODE_WEB_CACHE: ${PROD_CODE_WEB_CACHE:-}
+
+# Credentials as files, not environment: each lands in /run/secrets/<NAME>, readable by the
+# worker user only, and is absent from `docker inspect`. core/credentials.py reads them by
+# name. Add a line here and under `secrets:` below for another credential.
+x-secret: &secret {uid: "1000", gid: "1000", mode: 0400}
+
+x-agents: &agents
+  gh-agent: {condition: service_started, required: false}
+  linear-agent: {condition: service_started, required: false}
+
+services:
+  migrate:
+    <<: *hardened
+    entrypoint: ["prod-code-store", "migrate", "--clone"]
+    restart: "no"
+    environment: *where
+    volumes:
+      - agent:/agent
+    depends_on:
+      <<: *agents
+      postgres: {condition: service_healthy, required: false}
+    secrets:
+      - {source: PROD_CODE_FACTORY_STORE_URL, <<: *secret}
+      - {source: PROD_CODE_FACTORY_STORE_AGENT_PASSWORD, <<: *secret}
+      - {source: GH_TOKEN, <<: *secret}
+      - {source: GITLAB_TOKEN, <<: *secret}
+      - {source: AZURE_DEVOPS_EXT_PAT, <<: *secret}
+
+  gateway:
+    <<: *hardened
+    entrypoint: ["prod-code-factory", "gateway", "--clone"]
+    restart: always
+    stop_grace_period: 30s
+    deploy:
+      replicas: 1                    # one reader of the board; a second waits as a standby
+      resources:
+        limits: {cpus: "1", memory: 1g}
+    environment: *where
+    healthcheck:
+      test: ["CMD", "prod-code-factory", "health", "--gateway"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 3m
+    volumes:
+      - agent:/agent
+    depends_on:
+      <<: *agents
+      migrate: {condition: service_completed_successfully}
+    secrets:
+      - {source: PROD_CODE_FACTORY_STORE_URL, <<: *secret}
+      - {source: GH_TOKEN, <<: *secret}
+      - {source: GITLAB_TOKEN, <<: *secret}
+      - {source: AZURE_DEVOPS_EXT_PAT, <<: *secret}
+      - {source: LINEAR_API_KEY, <<: *secret}
+      - {source: JIRA_API_TOKEN, <<: *secret}
+      - {source: YOUTRACK_TOKEN, <<: *secret}
+
+  worker:
+    <<: *hardened
+    # --skip agent: agent wakes run only on the `lra` profile's agent-worker (dec-102).
+    entrypoint: ["prod-code-factory", "run", "--clone", "--no-singletons", "--skip", "agent"]
+    restart: always                  # a recycle is a clean exit and a fresh clone
+    stop_grace_period: 60s           # time for a running job to release its item
+    deploy:
+      replicas: 3                    # jobs at once
+      resources:
+        limits: {cpus: "2", memory: 4g}
+    environment:
+      <<: *where
+      PROD_CODE_FACTORY_WORKER_HOSTED: "true"   # leaves auth/crypto/secrets work to a laptop
+      PROD_CODE_FACTORY_WORKER_JOBS: ${PROD_CODE_FACTORY_WORKER_JOBS:-20}
+      PROD_CODE_FACTORY_WORKER_RSS_MB: ${PROD_CODE_FACTORY_WORKER_RSS_MB:-1500}
+    healthcheck:
+      test: ["CMD", "prod-code-factory", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 3m
+    volumes:
+      - agent:/agent                 # where the gh-agent's socket appears (a volume, not a host path)
+      - tools:/opt/mise              # repos' declared tools (dec-105), shared by the replicas
+    depends_on:
+      <<: *agents
+      migrate: {condition: service_completed_successfully}
+    secrets:
+      - {source: PROD_CODE_FACTORY_STORE_URL, <<: *secret}
+      - {source: CLAUDE_CODE_OAUTH_TOKEN, <<: *secret}
+      - {source: ANTHROPIC_API_KEY, <<: *secret}
+      - {source: GH_TOKEN, <<: *secret}
+      - {source: GITLAB_TOKEN, <<: *secret}
+      - {source: AZURE_DEVOPS_EXT_PAT, <<: *secret}
+      - {source: LINEAR_API_KEY, <<: *secret}
+      - {source: JIRA_API_TOKEN, <<: *secret}
+      - {source: YOUTRACK_TOKEN, <<: *secret}
+
+  # Long-running agents (profile `lra`, dec-102): `run --only agent`, wakes and nothing
+  # else. It holds the store and the model's login, and a read-only code-host token for its
+  # clone (PROD_CODE_AGENT_GH_TOKEN: contents:read, or with the github-app profile the
+  # gh-agent's read-only socket), and the store as prod_code_agent
+  # (PROD_CODE_AGENT_STORE_URL). Never the story workers' write token, their store login or a
+  # tracker key. Which agents run is their rows in the factory store (prod-code-lra new).
+  agent-worker:
+    <<: *hardened
+    profiles: [lra]
+    entrypoint: ["prod-code-factory", "run", "--clone", "--only", "agent"]
+    restart: always
+    stop_grace_period: 60s
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 2g}
+    environment:
+      <<: *where
+      PROD_CODE_FACTORY_WORKER_HOSTED: "true"
+      PROD_CODE_FACTORY_WORKER_JOBS: ${PROD_CODE_FACTORY_WORKER_JOBS:-20}
+      PROD_CODE_FACTORY_WORKER_RSS_MB: ${PROD_CODE_FACTORY_WORKER_RSS_MB:-1500}
+    healthcheck:
+      test: ["CMD", "prod-code-factory", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 3m
+    volumes:
+      - agent-read:/agent            # the gh-agent's read-only socket; never the shared agent volume
+    depends_on:
+      gh-agent: {condition: service_started, required: false}
+      migrate: {condition: service_completed_successfully}
+    secrets:
+      - {source: PROD_CODE_AGENT_STORE_URL, target: PROD_CODE_FACTORY_STORE_URL, <<: *secret}
+      - {source: CLAUDE_CODE_OAUTH_TOKEN, <<: *secret}
+      - {source: ANTHROPIC_API_KEY, <<: *secret}
+      - {source: PROD_CODE_AGENT_GH_TOKEN, target: GH_TOKEN, <<: *secret}
+
+  # The web app (profile `web`, dec-084): the hosted factory's UI. It reads the store and a
+  # control clone, and writes through core functions to the store, the tracker and the
+  # control repo (dec-099), each attributed to PROD_CODE_WEB_PERSON with
+  # `surface: web`. One-machine
+  # mode (rule 6): it binds 0.0.0.0 in here and is published on the host's loopback only,
+  # with the same port on both sides (its Host check names the bound port). It has no
+  # sign-in here (Kubernetes adds one), so never publish it on anything else; doctor fails a deployment that does.
+  # Everyone who can open it sees everything in the store (rule 8).
+  #
+  # It holds the gateway's credentials (tracker, code host) and no model key: it
+  # launches no build work. With the GitHub App or the Linear app, it takes tokens from
+  # their agents like the gateway does.
+  web:
+    <<: *hardened
+    profiles: [web]
+    entrypoint: ["prod-code-web", "--clone", "--port", "${PROD_CODE_WEB_PORT:-8780}"]
+    restart: always
+    stop_grace_period: 10s
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 1g}
+    environment:
+      <<: *where                         # PROD_CODE_FACTORY_POLICY_EVERY: how often the clone fetches
+      PROD_CODE_WEB_MODE: local
+      # The person who answers from this page: a key in the control repo's people
+      # directory (person.<key>.*). Unset, the page is read-only.
+      PROD_CODE_WEB_PERSON: ${PROD_CODE_WEB_PERSON:-}
+    ports:
+      # loopback only, never a bare port; render --web-port moves it, both sides (gh #856)
+      - "127.0.0.1:${PROD_CODE_WEB_PORT:-8780}:${PROD_CODE_WEB_PORT:-8780}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:${PROD_CODE_WEB_PORT:-8780}/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 3m
+    volumes:
+      - agent:/agent
+    depends_on:
+      <<: *agents
+      migrate: {condition: service_completed_successfully}
+    secrets:
+      - {source: PROD_CODE_FACTORY_STORE_URL, <<: *secret}
+      - {source: GH_TOKEN, <<: *secret}
+      - {source: GITLAB_TOKEN, <<: *secret}
+      - {source: AZURE_DEVOPS_EXT_PAT, <<: *secret}
+      - {source: LINEAR_API_KEY, <<: *secret}
+      - {source: JIRA_API_TOKEN, <<: *secret}
+      - {source: YOUTRACK_TOKEN, <<: *secret}
+
+  # A local store (profile `postgres`), for laptops and small teams. Production points
+  # PROD_CODE_FACTORY_STORE_URL at a managed database instead.
+  postgres:
+    image: postgres:16-alpine
+    profiles: [postgres]
+    restart: always
+    environment:
+      # Random, never a word: the factory masks every credential's value wherever it
+      # appears in text it writes, and a password like "prod-code" would mask its own
+      # claim markers.
+      POSTGRES_PASSWORD: ${PROD_CODE_POSTGRES_PASSWORD:-}   # required: postgres refuses to start without one
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  # The GitHub App token agent (profile `github-app`): the only container with the App's
+  # key. Serves installation tokens on /agent/gh.sock (core/token_agent.py).
+  gh-agent:
+    <<: *hardened
+    profiles: [github-app]
+    # and read-only tokens on a volume of their own, the only one the agent-worker mounts
+    # (dec-102): a push from an agent fails.
+    entrypoint: ["prod-code-gh-token", "serve", "--socket", "/agent/gh.sock",
+                 "--read-only-socket", "/agent-read/gh.sock"]
+    restart: always
+    environment:
+      PROD_CODE_GITHUB_APP_ID: ${PROD_CODE_GITHUB_APP_ID:-}
+      PROD_CODE_GITHUB_APP_INSTALLATION_ID: ${PROD_CODE_GITHUB_APP_INSTALLATION_ID:-}
+      PROD_CODE_GITHUB_API_URL: ${PROD_CODE_GITHUB_API_URL:-https://api.github.com}
+    secrets:
+      - {source: GITHUB_APP_PRIVATE_KEY, <<: *secret}
+    volumes:
+      - agent:/agent
+      - agent-read:/agent-read
+
+  # The Linear app token agent (profile `linear-app`): the only container with the app's
+  # client secret. Keeps /agent/linear-app-token.json live (core/linear_app.py).
+  linear-agent:
+    <<: *hardened
+    profiles: [linear-app]
+    entrypoint: ["prod-code-linear-app", "serve", "--cache", "/agent/linear-app-token.json"]
+    restart: always
+    secrets:
+      - {source: LINEAR_APP_CLIENT_ID, <<: *secret}
+      - {source: LINEAR_APP_CLIENT_SECRET, <<: *secret}
+    volumes:
+      - agent:/agent
+
+volumes:
+  agent: {}
+  tools: {}
+  agent-read: {}
+  pgdata: {}
+
+# Each secret's value is read from compose's environment. `prod-code-factory compose`
+# puts it there from the deployment's secrets source (one file per secret by default);
+# run by hand, export it first.
+secrets:
+  PROD_CODE_FACTORY_STORE_URL: {environment: PROD_CODE_FACTORY_STORE_URL}
+  PROD_CODE_FACTORY_STORE_AGENT_PASSWORD: {environment: PROD_CODE_FACTORY_STORE_AGENT_PASSWORD}
+  PROD_CODE_AGENT_STORE_URL: {environment: PROD_CODE_AGENT_STORE_URL}
+  CLAUDE_CODE_OAUTH_TOKEN: {environment: CLAUDE_CODE_OAUTH_TOKEN}
+  ANTHROPIC_API_KEY: {environment: ANTHROPIC_API_KEY}
+  GH_TOKEN: {environment: GH_TOKEN}
+  PROD_CODE_AGENT_GH_TOKEN: {environment: PROD_CODE_AGENT_GH_TOKEN}
+  GITLAB_TOKEN: {environment: GITLAB_TOKEN}
+  AZURE_DEVOPS_EXT_PAT: {environment: AZURE_DEVOPS_EXT_PAT}
+  LINEAR_API_KEY: {environment: LINEAR_API_KEY}
+  JIRA_API_TOKEN: {environment: JIRA_API_TOKEN}
+  YOUTRACK_TOKEN: {environment: YOUTRACK_TOKEN}
+  GITHUB_APP_PRIVATE_KEY: {environment: GITHUB_APP_PRIVATE_KEY}
+  LINEAR_APP_CLIENT_ID: {environment: LINEAR_APP_CLIENT_ID}
+  LINEAR_APP_CLIENT_SECRET: {environment: LINEAR_APP_CLIENT_SECRET}

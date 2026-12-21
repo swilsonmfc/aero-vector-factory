@@ -1,5 +1,6 @@
-# Publish the local store on this host's loopback only, so the prod-code CLI on this
-# machine can reach it (FACTORY_STORE_URL in the control plane's .env).
+# Written by prod-code-factory-setup render (gh #1373): the local store on this host's
+# loopback only, for the prod-code CLI here (`prod-code-factory store-env` writes its URL
+# into the control plane's .env). Re-rendering rewrites it: change it with --store-port.
 services:
   postgres:
     ports:
