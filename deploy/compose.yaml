@@ -84,7 +84,7 @@
 name: prod-code-factory
 
 x-image: &image
-  image: ${PROD_CODE_WORKER_IMAGE:-ghcr.io/swilsonmfc/prod-code-worker:0.49.0}
+  image: ${PROD_CODE_WORKER_IMAGE:-ghcr.io/swilsonmfc/prod-code-worker:0.50.0}
 
 # What every prod-code container shares: non-root (the image's user), no capabilities, and
 # init so `docker stop`'s SIGTERM reaches the process.

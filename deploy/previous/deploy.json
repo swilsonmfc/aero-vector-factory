@@ -2,10 +2,11 @@
   "deploy_version": 1,
   "name": "deploy",
   "target": "compose",
-  "plugin_version": "0.48.0",
-  "image": "ghcr.io/swilsonmfc/prod-code-worker:0.48.0",
+  "plugin_version": "0.49.0",
+  "image": "ghcr.io/swilsonmfc/prod-code-worker:0.49.0",
   "profiles": [
     "postgres",
+    "lra",
     "web"
   ],
   "render": {
@@ -15,7 +16,7 @@
     "local_store": true,
     "base": null,
     "web": true,
-    "agents": false,
+    "agents": true,
     "tracker_user": "factory",
     "web_port": 8781,
     "store_port": 5433
@@ -39,6 +40,24 @@
         "GH_TOKEN"
       ],
       "why": "the code host: clone, push, PRs and merges"
+    },
+    {
+      "names": [
+        "PROD_CODE_FACTORY_STORE_AGENT_PASSWORD"
+      ],
+      "why": "the store login migrate makes for agents (prod_code_agent: reads everything, writes only agent state); random hex"
+    },
+    {
+      "names": [
+        "PROD_CODE_AGENT_STORE_URL"
+      ],
+      "why": "the agent worker's store URL: the store as prod_code_agent, with that password"
+    },
+    {
+      "names": [
+        "PROD_CODE_AGENT_GH_TOKEN"
+      ],
+      "why": "the agent worker's clone: a GitHub token with Contents read only, on the control repo and the repos agents watch"
     },
     {
       "names": [
