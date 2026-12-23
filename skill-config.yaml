@@ -281,3 +281,10 @@ pool_enabled: true
 factory_control_id: aero-vector-factory-c01af3bb
 
 person.factory.identities: tracker:factory
+
+# ── Added by prod-code-upgrade from the 0.51.0 template (commented out: uncomment to change a default)
+# The workers' tools cache (dec-105): the tools repos declare in mise.toml or
+# .tool-versions. Versions unused this many days are pruned once a day, then the oldest
+# until the cache is under the cap; 0 turns a rule off. `prod-code-tools prune` runs it now.
+# tools_cache_max_age_days: 30
+# tools_cache_max_gb: 15

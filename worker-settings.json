@@ -6,7 +6,6 @@
       "Write",
       "Glob",
       "Grep",
-
       "Skill(prod-code:task-build)",
       "Skill(prod-code:task-bug)",
       "Skill(prod-code:qa-acceptance)",
@@ -19,7 +18,6 @@
       "Skill(prod-code:factory-worker)",
       "Skill(prod-code:factory-tick)",
       "Skill(prod-code:factory-delegate)",
-
       "Bash(prod-code-emit:*)",
       "Bash(prod-code-tracker:*)",
       "Bash(prod-code-inbox post:*)",
@@ -100,14 +98,12 @@
       "Bash(prod-code-test:*)",
       "Bash(prod-code-app shot:*)",
       "Bash(prod-code-escape:*)",
-
       "Bash(git status:*)",
       "Bash(git rev-parse:*)",
       "Bash(git show-ref:*)",
       "Bash(git merge-base:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)",
-
       "Bash(cd:*)",
       "Bash(mkdir -p:*)",
       "Bash(mktemp)",
@@ -119,7 +115,9 @@
       "Bash(echo:*)",
       "Bash(cat:*)",
       "Bash(ls:*)",
-      "Bash(grep:*)"
+      "Bash(grep:*)",
+      "Bash(prod-code-same-code:*)",
+      "Bash(prod-code-repeats:*)"
     ],
     "deny": [
       "Bash(git push:*)",
