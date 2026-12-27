@@ -19,6 +19,7 @@ a gate ("at the merge", "at review"); one that names none applies at every gate.
 - A security suppression the agent added in this change (a handler finding that says "suppressed by the agent") requires HITL at the merge.
 - Judgment items (acceptance items flagged `(judgment)`) about wording, naming, tone, or docs: agent. Judgment items about behavior a user or customer relies on, or anything touching money, auth, or data: human.
 - At the agent action gate (a long-running agent's request, dec-102): a comment on a ticket that a customer or another team can see requires HITL.
+- At the agent action gate: a ticket that changes what a decision, a convention or a `CLAUDE.md` rule requires people or agents to do requires HITL. One that only corrects a fact, a path or a link, marks a decision as replaced, or merges two copies that say the same doesn't.
 
 If none of the rules apply to the story, the gate resolves to `agent`.
 
