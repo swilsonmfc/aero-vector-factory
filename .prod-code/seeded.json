@@ -1,14 +1,14 @@
 {
   "hitl_rules.md": {
-    "version": "0.51.0",
-    "sha": "2ad35daec5c5e9d3"
+    "version": "0.53.0",
+    "sha": "5b4767c883d16c49"
   },
   "skill-config.yaml": {
-    "version": "0.51.0",
-    "sha": "2c22f4419b2c2c45"
+    "version": "0.53.0",
+    "sha": "852ace6eef1c4957"
   },
   "worker-settings.json": {
-    "version": "0.51.0",
+    "version": "0.53.0",
     "sha": "5a3c7e20bb5a0f61"
   }
 }

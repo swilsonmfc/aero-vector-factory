@@ -288,3 +288,9 @@ person.factory.identities: tracker:factory
 # until the cache is under the cap; 0 turns a rule off. `prod-code-tools prune` runs it now.
 # tools_cache_max_age_days: 30
 # tools_cache_max_gb: 15
+
+# ── Added by prod-code-upgrade from the 0.53.0 template (commented out: uncomment to change a default)
+# Several repos only: the tracker team whose tickets change this control repo itself (its docs,
+# decisions and config), like the Librarian's. Workers build them here. Give it a team that no
+# repo in repos.yaml has. Unset, nothing is built on the control repo.
+# control_team: "OPS"
