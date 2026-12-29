@@ -141,7 +141,9 @@
       "Bash(prod-code-queue revoke:*)",
       "Bash(prod-code-queue decided:*)",
       "WebFetch",
-      "WebSearch"
+      "WebSearch",
+      "Bash(prod-code-gatemode rule:*)",
+      "Bash(prod-code-gatemode setup:*)"
     ]
   }
 }

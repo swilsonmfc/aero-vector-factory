@@ -95,31 +95,7 @@ linear_state_hitl_qa_review: HITL QA Review
 linear_state_hitl_pr_open: HITL PR Open
 linear_state_hitl_pr_merge: HITL PR Merge
 
-# ── Review gates (dec-010 / dec-011 / dec-012) ────────────────────────────────
-# Each downstream review stage is a gate with a MODE:
-#   agent       — the agent decides, no human
-#   human       — HITL: park in the gate's hitl_<skill> state, pipeline moves on
-#   human/agent — the hitl-classifier decides per story from hitl_rules_file
-#                 + the story + the diff, fail-safe toward human
-# Gate keys are named 1:1 with their owning skill. Lint and unit tests are NOT
-# gates — they run fix-and-continue inside the build loop. Pick each for THIS
-# project; the defaults below are only a starting point. Run `/governance-policy` to see
-# every gate's default vs current mode and change one with validation, instead of
-# hand-editing here.
-gate_qa_acceptance: human/agent    # eval the acceptance checklist (qa-acceptance)
-gate_qa_review: human/agent        # pre-PR code review (qa-review)
-gate_pr_open: human/agent          # open the PR (pr-open)
-gate_pr_merge: human/agent         # merge the PR (pr-merge); merges only when CI is green
-# An agent verdict at PR open or merge stands only for a change under this many changed
-# lines (additions plus deletions); a bigger change, or one whose size the code host
-# can't report, goes to a person. 0 turns the limit off. Set both PR gates to `human`
-# to have a person open and merge every PR.
-gate_agent_max_lines: 200
-
-# Prose HITL rules the classifier reads for `human/agent` gates (path relative to
-# this repo root). One rule per paragraph, e.g. "A database schema or migration
-# change requires HITL." Edit that file to tune HITL policy.
-hitl_rules_file: hitl_rules.md
+# Who decides at each review gate is in rules.yaml.
 
 # ── Publish (dec-013) ─────────────────────────────────────────────────────────
 # task-build ends by pushing the branch and opening a DRAFT PR attached to the
@@ -294,3 +270,9 @@ person.factory.identities: tracker:factory
 # decisions and config), like the Librarian's. Workers build them here. Give it a team that no
 # repo in repos.yaml has. Unset, nothing is built on the control repo.
 # control_team: "OPS"
+
+# ── Added by prod-code-upgrade from the 0.55.0 template (commented out: uncomment to change a default)
+# The settings repo this project follows (dec-114), as <url> or <url>#<branch>. What this file,
+# rules.yaml and handlers/ say here wins over it.
+# factory_settings: https://github.com/acme/factory-settings.git
+# factory_max_jobs: 0                # jobs at once across every worker (builds, grooming, inbox answers); 0 = no cap

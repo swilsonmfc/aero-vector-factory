@@ -14,7 +14,7 @@ calibrated on DOT DB1B), and uses an LLM loop to search for better schedules.
 - `knowledge/repos/aero-vector/alignment.md` — what aero-vector is for, its constraints
   (US domestic, public data only) and non-goals.
 - `repos.yaml` — the repo registry and how tickets route to repos.
-- `hitl_rules.md` — which review gates a human decides and which an agent decides.
+- `rules.yaml` — which review gates a human decides and which an agent decides.
 
 ## How work is routed
 
@@ -25,7 +25,7 @@ calibrated on DOT DB1B), and uses an LLM loop to search for better schedules.
 
 ## What lives where
 
-- **Here:** `skill-config.yaml` (team config and the people directory), `hitl_rules.md`,
+- **Here:** `skill-config.yaml` (team config and the people directory), `rules.yaml`,
   `repos.yaml`, and all knowledge — cross-cutting `knowledge/{decisions,idioms,changes}/`
   and each repo's tier under `knowledge/repos/<name>/`.
 - **In a repo checkout:** the code, and that repo's own `CLAUDE.md` for repo-specific rules.
