@@ -1,0 +1,56 @@
+# Who decides at each gate, and the rules that change that.
+#
+# gates: the normal answer. `agent`: the agent decides, unless a rule below says ask.
+#        `person`: a person decides, unless a rule below says the agent can.
+# rules: each has a name, a condition, `then` and the gates it covers.
+#   when:        a sentence a model judges against the change
+#   lines_over:  an exact check: more changed lines than this
+#   paths:       an exact check: changed files, like db/migrations/** or docs/**
+#   then:        ask (a person), agent (the agent decides), or off
+#   gates:       all, or some of acceptance, review, open, merge, agent-action
+# If two rules match, ask wins. When it can't tell, a person is asked.
+# agent-action is a long-running agent asking to do something, like open a ticket.
+# A repo can differ:  repos: {web: {gates: {merge: agent}}}
+gates:
+  acceptance: agent
+  review: agent
+  open: agent
+  merge: agent
+
+rules:
+  database:
+    when: The change alters a database schema or adds a migration
+    then: ask
+    gates: all
+  security:
+    when: The change touches sign-in, permissions, cryptography or how secrets are handled
+    then: ask
+    gates: all
+  payments:
+    when: The change touches billing, payments or anything that moves money
+    then: ask
+    gates: all
+  public-api:
+    when: The change alters a public API or a format other systems read
+    then: ask
+    gates: all
+  big-change:
+    lines_over: 200
+    then: ask
+    gates: open, merge
+  silenced-warning:
+    when: The agent silenced a security warning in this change (a finding marked suppressed)
+    then: ask
+    gates: merge
+  needs-judgment:
+    when: An acceptance item no test covers is about behavior a customer relies on, not wording, naming or docs
+    then: ask
+    gates: acceptance
+  customer-comment:
+    when: An agent wants to comment on a ticket that a customer or another team can see
+    then: ask
+    gates: agent-action
+  changes-how-we-work:
+    when: The ticket an agent wants to open changes what a decision, a convention or a CLAUDE.md rule requires. Correcting a fact, a path or a link, marking a decision as replaced, or merging two copies that say the same does not count
+    then: ask
+    gates: agent-action

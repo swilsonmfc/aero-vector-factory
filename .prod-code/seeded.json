@@ -3,6 +3,10 @@
     "version": "0.53.0",
     "sha": "5b4767c883d16c49"
   },
+  "rules.yaml": {
+    "version": "0.55.0",
+    "sha": "2c88bfb10ac207b4"
+  },
   "skill-config.yaml": {
     "version": "0.53.0",
     "sha": "852ace6eef1c4957"
