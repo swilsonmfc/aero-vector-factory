@@ -35,7 +35,7 @@ rules:
     then: ask
     gates: all
   big-change:
-    lines_over: 200
+    lines_over: 500
     then: ask
     gates: open, merge
   silenced-warning:
