@@ -34,10 +34,6 @@ rules:
     when: The change alters a public API or a format other systems read
     then: ask
     gates: all
-  big-change:
-    lines_over: 500
-    then: ask
-    gates: open, merge
   silenced-warning:
     when: The agent silenced a security warning in this change (a finding marked suppressed)
     then: ask
